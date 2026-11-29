@@ -912,6 +912,21 @@ ${rows ? `<section class="card wide"><h3>Channels with the most filled in</h3><d
     },
   });
 
+  // Recordings in the menu only while there are any: checked every minute, so it also follows recordings removed
+  // in Dispatcharr itself.
+  if (dvr.enabled) {
+    let hadAny = null;
+    const check = async () => {
+      const list = await dvr.list({ fresh: true }).catch(() => null);
+      if (!list) return;
+      const any = list.length > 0;
+      if (any !== hadAny) api.menuChanged(); // also the first time: the menu may be from before a restart
+      hadAny = any;
+    };
+    later(20000, check);
+    every(60000, check);
+  }
+
   // Warm up the search catalogue so the first search is quick (and keep it warm).
   if (configured) {
     // When the catalogue changes (e.g. the first movies appear), the menu follows.
