@@ -733,7 +733,8 @@ ${rows ? `<section class="card wide"><h3>Channels with the most filled in</h3><d
       ];
       const counts = await Promise.all(entries.map((e) => catalog(e.id).then((l) => l.length).catch(() => 0)));
       const out = entries.filter((_, i) => counts[i] > 0);
-      if (dvr.enabled) out.push({ id: 'recordings', title: api.t('Recordings'), icon: ICONS.recordings });
+      // Recordings only once there is one (booked, recording or ready).
+      if (dvr.enabled && (await dvr.list().catch(() => [])).length) out.push({ id: 'recordings', title: api.t('Recordings'), icon: ICONS.recordings });
       return out;
     },
     player: VOD_PLAYER,

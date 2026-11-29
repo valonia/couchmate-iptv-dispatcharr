@@ -10,7 +10,7 @@ Live TV with a programme guide, movies and series from Dispatcharr (Xtream). Sea
   Matches names with a provider prefix ("SWE| V MOTOR" = "V Sport Motor HD").
 - **Recordings** (with a Dispatcharr API key): hold OK on a programme in the guide to record it, again to cancel.
   Dispatcharr records it by itself – nobody has to be watching – and booked programmes show "REC" in the guide.
-  The **Recordings** menu lists what is booked, recording and ready: OK plays (from where you were), hold OK to
+  The **Recordings** menu (shown once there is a recording) lists what is booked, recording and ready: OK plays (from where you were), hold OK to
   remove it (the file is deleted). Recordings start 2 minutes early and end 5 minutes late.
 - **Movies** open an info page with **Play**, **Continue from …** and **Start over**.
 - **Series** show their seasons and episodes. Watched episodes are ticked off, and the one you are in the middle of
