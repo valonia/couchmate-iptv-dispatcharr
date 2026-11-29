@@ -242,13 +242,16 @@ export default function setup(api) {
     return out;
   }
 
-  /** The full schedule for one channel, with the booked programmes marked (recording: true). */
+  /**
+   * The full schedule for one channel. With recordings set up, every programme can be recorded (recordable – the
+   * apps' own guides then open the view "record" on hold OK) and the booked ones are marked (recording).
+   */
   async function guideFor(id) {
     const list = await scheduleFor(id);
     const sid = liveId(id);
     if (!dvr.enabled || !sid || !list.length) return list;
     const recs = await dvr.list().catch(() => []);
-    return list.map((p) => (dvr.findFor(recs, sid, p) ? { ...p, recording: true } : p));
+    return list.map((p) => ({ ...p, recordable: true, ...(dvr.findFor(recs, sid, p) ? { recording: true } : {}) }));
   }
 
   /** The full schedule for one channel (whatever Dispatcharr has, usually a couple of days). */
