@@ -33,14 +33,16 @@ const attr = (tag, name) => (new RegExp(`\\b${name}="([^"]*)"`).exec(tag) || [])
 const decode = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
 // Words that say nothing about which channel it is (quality, extra tags).
-const NOISE = new Set(['hd', 'fhd', 'uhd', 'sd', '4k', '8k', 'hevc', 'h265', 'h264', 'backup', 'raw', '50fps', '60fps', 'tv', 'sweden', 'sverige']);
+const NOISE = new Set(['hd', 'fhd', 'uhd', 'sd', '4k', '8k', 'hevc', 'h265', 'h264', 'backup', 'raw', '50fps', '60fps', 'sweden', 'sverige']);
 
 /** The country in a channel id: "viasatmotor.se" → "se", "[VIASMHD].V.Sport.Motor.HD.se" → "se". */
 export const countryOf = (id) => ((/\.([a-z]{2,3})$/i.exec(id) || [])[1] || '').toLowerCase();
 
-/** Normalised channel name for matching: "V Sport Motor FHD SE [Viaplay]" → "vsportmotor". */
+/** Normalised channel name for matching: "V Sport Motor FHD SE [Viaplay]" or "SWE| V SPORT MOTOR HD" → "vsportmotor". */
 export function normName(name, country = '') {
   const words = decode(name)
+    .replace(/^\s*[A-Za-z0-9]{1,6}\s*\|\s*/, '') // a provider prefix: "SWE| V MOTOR" → "V MOTOR"
+    .normalize('NFKC')
     .toLowerCase()
     .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
     .replace(/[^a-z0-9åäöæøüß]+/g, ' ')
@@ -82,18 +84,26 @@ export async function buildMergedEpg({ primaryUrl, fallbackUrls = [], extraMap =
   const pCh = channels(fallback ? primary : '');
   const fCh = channels(fallback);
   const fByName = new Map(); // "se|vsportmotor" → fallback id
+  // Each name also without "sport": the provider's "V MOTOR" is the fallback's "V Sport Motor". An exact name
+  // always wins over one without "sport".
+  const loose = (k) => k.replace(/sport(?!s)/g, '');
+  const fLoose = new Map();
   for (const [id, names] of fCh) {
     const cc = countryOf(id);
-    for (const n of names) { const k = normName(n, cc); if (k && !fByName.has(`${cc}|${k}`)) fByName.set(`${cc}|${k}`, id); }
+    for (const n of names) {
+      const k = normName(n, cc);
+      if (!k) continue;
+      if (!fByName.has(`${cc}|${k}`)) fByName.set(`${cc}|${k}`, id);
+      if (loose(k) && !fLoose.has(`${cc}|${loose(k)}`)) fLoose.set(`${cc}|${loose(k)}`, id);
+    }
   }
   const match = new Map();
   for (const [id, names] of pCh) {
     const cc = countryOf(id);
     if (!cc) continue;
-    for (const n of names) {
-      const f = fByName.get(`${cc}|${normName(n, cc)}`);
-      if (f) { match.set(id, f); break; }
-    }
+    const keys = [...names].map((n) => normName(n, cc)).filter(Boolean);
+    const f = keys.map((k) => fByName.get(`${cc}|${k}`)).find(Boolean) || keys.map((k) => fLoose.get(`${cc}|${loose(k)}`)).find(Boolean);
+    if (f) match.set(id, f);
   }
   for (const [p, f] of Object.entries(extraMap)) if (fCh.has(f)) match.set(p, f);
   const byCountry = {};
@@ -117,10 +127,24 @@ export async function buildMergedEpg({ primaryUrl, fallbackUrls = [], extraMap =
   const cutoff = Date.now() - 6 * 3600 * 1000;
   const extras = [];
   const filled = new Map(); // primary id → number of programmes added
+  // Fallback channels the primary does not have at all are added as channels of their own (with their own ids),
+  // so they can be mapped in Dispatcharr and found by name (nameguide.mjs).
+  const ownChannels = [];
+  const own = new Set();
+  for (const m of fallback.matchAll(/<channel\b([^>]*)>[\s\S]*?<\/channel>/g)) {
+    const fid = decode(attr(m[1], 'id'));
+    if (!fid || byFallback.has(fid) || pCh.has(fid) || own.has(fid)) continue;
+    own.add(fid);
+    ownChannels.push(m[0]);
+  }
+  let ownProgrammes = 0;
   for (const m of fallback.matchAll(/<programme\b([^>]*)>[\s\S]*?<\/programme>/g)) {
     const fid = decode(attr(m[1], 'channel'));
     const targets = byFallback.get(fid);
-    if (!targets) continue;
+    if (!targets) {
+      if (own.has(fid) && xmltvTime(attr(m[1], 'stop')) >= cutoff) { extras.push(m[0]); ownProgrammes++; }
+      continue;
+    }
     const s = xmltvTime(attr(m[1], 'start')), e = xmltvTime(attr(m[1], 'stop'));
     if (!(e > s) || e < cutoff) continue;
     for (const pid of targets) {
@@ -133,7 +157,12 @@ export async function buildMergedEpg({ primaryUrl, fallbackUrls = [], extraMap =
 
   const end = primary.lastIndexOf('</tv>');
   if (end < 0) throw new Error('The primary guide is incomplete (no </tv>)');
-  const xml = primary.slice(0, end) + '\n<!-- Gaps filled from fallback sources by Couchmate -->\n' + extras.join('\n') + '\n</tv>\n';
+  // The added channels go before the first programme (XMLTV lists every channel first).
+  let firstProg = primary.indexOf('<programme');
+  if (firstProg < 0 || firstProg > end) firstProg = end;
+  const xml = primary.slice(0, firstProg)
+    + (ownChannels.length ? '<!-- Channels only the fallback sources have, added by Couchmate -->\n' + ownChannels.join('\n') + '\n' : '')
+    + primary.slice(firstProg, end) + '\n<!-- Gaps filled from fallback sources by Couchmate -->\n' + extras.join('\n') + '\n</tv>\n';
   const stats = {
     builtAt: new Date().toISOString(),
     seconds: Math.round((Date.now() - t0) / 100) / 10,
@@ -143,10 +172,11 @@ export async function buildMergedEpg({ primaryUrl, fallbackUrls = [], extraMap =
     matchedChannels: match.size,
     matchedByCountry: byCountry,
     filledChannels: filled.size,
-    addedProgrammes: extras.length,
+    addedProgrammes: extras.length - ownProgrammes,
+    addedChannels: ownChannels.length,
     filled: Object.fromEntries([...filled].sort((a, b) => b[1] - a[1])),
     bytes: Buffer.byteLength(xml),
   };
-  log(`[epg] merged guide: ${stats.matchedChannels} channels matched, ${stats.addedProgrammes} programmes filled in ${stats.filledChannels} channels (${stats.seconds} s)`);
+  log(`[epg] merged guide: ${stats.matchedChannels} channels matched, ${stats.addedProgrammes} programmes filled in ${stats.filledChannels} channels, ${stats.addedChannels} channels added from the fallback sources (${stats.seconds} s)`);
   return { xml, stats };
 }

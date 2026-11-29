@@ -6,6 +6,7 @@
 //   Movies and episodes are downloaded once and shared by every viewer (sharedvod.mjs).
 // - The next episode starts automatically, and favourite series report new episodes.
 // - A merged programme guide for Dispatcharr: the provider's guide first, fallback sources fill the gaps.
+// - Channels Dispatcharr has no guide for are found by name in the provider's guide (nameguide.mjs).
 //
 // Item ids: "live:<stream id>", "movie:<stream id>:<ext>", "series:<series id>",
 //           "episode:<episode id>:<ext>:<series id>".
@@ -15,6 +16,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { SharedVod } from './sharedvod.mjs';
 import { buildMergedEpg } from './epgmerge.mjs';
+import { loadNameGuide, nameGuideFrom, guideKey } from './nameguide.mjs';
 import { liveView, postersView, seriesView, filmView, liveOverlay } from './views.mjs';
 
 const ICONS = {
@@ -230,7 +232,10 @@ export default function setup(api) {
       if (l.length) out[id] = l;
       else empty.push(id);
     });
-    if (empty.length) Object.assign(out, await guessedGuide(empty));
+    const byName = empty.length ? await namedGuide(empty) : {};
+    Object.assign(out, byName);
+    const still = empty.filter((id) => !byName[id]);
+    if (still.length) Object.assign(out, await guessedGuide(still));
     return out;
   }
 
@@ -240,7 +245,8 @@ export default function setup(api) {
     if (!sid) return [];
     const nowSec = Date.now() / 1000;
     const real = realOnly(await shortEpg(sid, 200), (await channelNames()).get(id)).filter((e) => e.end > nowSec).slice(0, 120);
-    return real.length ? real : ((await guessedGuide([id]))[id] || []);
+    if (real.length) return real;
+    return (await namedGuide([id]))[id] || (await guessedGuide([id]))[id] || [];
   }
 
   const channelNames = async () => new Map((await catalog('live').catch(() => [])).map((e) => [e.item.id, e.item.title]));
@@ -258,6 +264,45 @@ export default function setup(api) {
     // Every one of its blocks carries the channel's name as title (with a made-up line as description, e.g.
     // "Early Bird Special"). A real guide never names every programme after the channel.
     return l.every((e) => plain(e.title) === name) ? [] : l;
+  }
+
+  // Channels Dispatcharr has no guide for: found by name in the provider's guide (see nameguide.mjs). The merged
+  // guide when there is one (the provider's guide with its gaps filled from the fallback sources – the provider
+  // often lists a channel without any programmes), read again each time it is rebuilt; else the provider's guide,
+  // every 6 hours.
+  const named = { byKey: new Map(), stats: null, builtAt: 0, building: null, error: null };
+  const nameGuideUrl = () => str(s.guideUrl).trim() || str(s.epgPrimaryUrl).trim();
+  async function refreshNameGuide() {
+    if ((!nameGuideUrl() && !merge.gz) || s.nameGuide === false || named.building) return named.building;
+    named.building = (async () => {
+      try {
+        const names = [...(await channelNames()).values()];
+        if (!names.length) throw new Error('no channels yet');
+        const { byKey, stats } = merge.gz ? nameGuideFrom(merge.gz, names) : await loadNameGuide(nameGuideUrl(), names);
+        Object.assign(named, { byKey, stats, builtAt: Date.now(), error: null });
+        api.log(`guide by channel name: ${stats.matched} of ${stats.names} channel names found in the provider's guide (${stats.seconds} s)`);
+      } catch (e) {
+        named.error = e.message;
+        api.log(`could not read the guide for channels by name: ${e.message}`);
+      } finally {
+        named.building = null;
+      }
+    })();
+    return named.building;
+  }
+  later(15000, refreshNameGuide);
+  every(6 * 3600 * 1000, refreshNameGuide);
+
+  async function namedGuide(ids) {
+    if (!named.byKey.size) return {};
+    const names = await channelNames();
+    const nowSec = Date.now() / 1000;
+    const out = {};
+    for (const id of ids) {
+      const l = (named.byKey.get(guideKey(names.get(id))) || []).filter((e) => e.end > nowSec);
+      if (l.length) out[id] = l.slice(0, 120);
+    }
+    return out;
   }
 
   // A channel with no programme information at all gets a little from its name – only then, so a real guide
@@ -501,6 +546,7 @@ export default function setup(api) {
         const gz = zlib.gzipSync(xml);
         fs.writeFileSync(epgFile, gz);
         Object.assign(merge, { gz, stats, builtAt: Date.now(), error: null });
+        refreshNameGuide();
       } catch (e) {
         merge.error = e.message;
         api.log(`could not build the merged guide: ${e.message}`);
@@ -543,7 +589,8 @@ export default function setup(api) {
 <section class="card"><h3>Merged guide</h3>${!epg.primaryUrl ? '<p class="muted">No primary guide is set. Add your provider\'s XMLTV link in the plugin settings.</p>' : `<dl class="kv">
   <dt>Built</dt><dd>${merge.building ? 'building now…' : esc(ago)}</dd>
   <dt>For Dispatcharr</dt><dd><code>/plugins/${api.id}/epg/merged.xml.gz?pin=&lt;PIN&gt;</code></dd>
-  ${st ? `<dt>Countries</dt><dd>${esc((st.countries || []).join(', ').toUpperCase())}</dd><dt>Matched channels</dt><dd>${st.matchedChannels}</dd><dt>Programmes filled</dt><dd>${st.addedProgrammes}</dd>` : ''}
+  ${st ? `<dt>Countries</dt><dd>${esc((st.countries || []).join(', ').toUpperCase())}</dd><dt>Matched channels</dt><dd>${st.matchedChannels}</dd><dt>Programmes filled</dt><dd>${st.addedProgrammes}</dd><dt>Channels added</dt><dd>${st.addedChannels ?? 0}</dd>` : ''}
+  <dt>Found by channel name</dt><dd>${s.nameGuide === false ? 'switched off' : named.building ? 'reading now…' : named.stats ? `${named.stats.matched} of ${named.stats.names} channel names (for channels Dispatcharr has no guide for)` : esc(named.error || 'not read yet')}</dd>
   ${merge.error ? `<dt>Error</dt><dd class="error">${esc(merge.error)}</dd>` : ''}
 </dl><form method="post" action="admin/rebuild" style="margin-top:12px"><button class="btn primary">Rebuild now</button></form>`}</section>
 ${rows ? `<section class="card wide"><h3>Channels with the most filled in</h3><div class="table-wrap"><table><tbody>${rows}</tbody></table></div></section>` : ''}

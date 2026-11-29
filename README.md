@@ -2,8 +2,12 @@
 
 Live TV with a programme guide, movies and series from Dispatcharr (Xtream). Search, reminders, the next episode and a merged programme guide.
 
-- **Live TV** with a programme guide, also guessed from the channel name for channels that have none (event
-  channels such as "PPV [18:50 Team A - Team B]").
+- **Live TV** with a programme guide. Channels Dispatcharr has no guide for are looked up by name in the provider's
+  guide ("SWE| KANAL 5" = "SWE| KANAL 5 HD" = "Kanal 5 HD" from epgshare) – Dispatcharr's channel sync clears every
+  guide mapping the provider sends no guide id for, so this keeps the guide after every M3U refresh. Event channels
+  such as "PPV [18:50 Team A - Team B]" get their event from the name.
+- **Merged guide:** the provider's guide with its gaps filled from epgshare01, plus the channels only epgshare has.
+  Matches names with a provider prefix ("SWE| V MOTOR" = "V Sport Motor HD").
 - **Movies** open an info page with **Play**, **Continue from …** and **Start over**.
 - **Series** show their seasons and episodes. Watched episodes are ticked off, and the one you are in the middle of
   can be continued or started over. "Next episode" shows 10 s before the end, and the next one follows straight on.
@@ -41,6 +45,9 @@ To release a new version: raise `version` in `plugin.json`, commit, and publish 
 - **Merged guide: extra fallback sources** – More XMLTV links, separated by commas.
 - **Merged guide: manual channel mappings** – primaryid=fallbackid, separated by commas.
 - **Merged guide: rebuild every (hours)**
+- **Find the guide by channel name when Dispatcharr has none** – on by default.
+- **The provider's guide (XMLTV link) for finding channels by name** – the same link as the EPG source in
+  Dispatcharr. Empty = the merged guide's primary guide. Uses the merged guide when there is one.
 - **Guide from channel names when there is none** – Only for channels with no programme information at all – a real guide always wins.
 - **Time zone of the times in channel names** – For event channels with a time in their name, e.g. Europe/Stockholm.
 
