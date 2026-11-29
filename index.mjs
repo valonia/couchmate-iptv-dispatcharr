@@ -621,7 +621,8 @@ ${rows ? `<section class="card wide"><h3>Channels with the most filled in</h3><d
   // ---------------------------------------------------------------- what the apps see
 
   const LIVE_PLAYER = {
-    keys: { ok: 'channels', up: 'channel_up', down: 'channel_down', left: 'channels', right: 'settings' },
+    // ◀ ▶ zap, ▲ the channel list, ▼ the settings (▼ is the settings in every plugin).
+    keys: { ok: 'channels', up: 'channels', down: 'settings', left: 'channel_down', right: 'channel_up' },
     channels: true,
     guide: true,
     settings: [{ type: 'audio', title: api.t('Audio') }, { type: 'subtitles', title: api.t('Subtitles') }],
