@@ -62,6 +62,7 @@ const guideRow = {
         {
           type: 'row', align: 'center', children: [
             { type: 'badge', text: '{{view.onNow}}', color: 'live', when: '{{item.$live}}', padding: [0, 0, 8, 0] },
+            { type: 'badge', text: '● REC', color: 'live', when: '{{item.recording}}', padding: [0, 0, 8, 0] },
             { type: 'text', text: '{{item.title}}', style: 'bodyStrong', size: 15, maxLines: 1 },
           ],
         },
@@ -75,8 +76,11 @@ const guideRow = {
   ],
 };
 
-/** The channel's schedule on the right; OK on a programme on now plays, on a coming one sets a reminder. */
-function guideColumn(t) {
+/**
+ * The channel's schedule on the right; OK on a programme on now plays, on a coming one sets a reminder. With
+ * recordings set up, holding OK on a programme records it (or cancels the recording).
+ */
+function guideColumn(t, dvr) {
   return {
     type: 'column', weight: 1, height: 'fill', background: 'panel', radius: 12, padding: [22, 22, 14, 16], when: '{{state.channel}}',
     children: [
@@ -99,17 +103,18 @@ function guideColumn(t) {
         channel: '{{state.channel}}', sectionBy: 'day',
         empty: t('No programme information'),
         onClick: { if: '{{item.$live}}', then: { play: '{{state.channel}}' }, else: { remind: { channel: '{{state.channel}}', program: '{{item}}' } } },
+        onLongClick: dvr ? { open: 'record', params: { channel: '{{state.channel.id}}', start: '{{item.start}}', end: '{{item.end}}' } } : undefined,
         item: guideRow,
       },
       { type: 'spacer', height: 8 },
-      { type: 'text', text: t('→  guide   ·   OK on a programme  –  reminder'), style: 'faint', size: 13 },
+      { type: 'text', text: dvr ? t('→  guide   ·   OK on a programme  –  reminder   ·   Hold OK  –  record') : t('→  guide   ·   OK on a programme  –  reminder'), style: 'faint', size: 13 },
       { type: 'text', text: t('OK on a channel  –  play   ·   Hold OK  –  favorite'), style: 'faint', size: 13 },
     ],
   };
 }
 
 /** Live TV: groups │ channels with what is on now │ the focused channel's guide. */
-export function liveView(t, groups) {
+export function liveView(t, groups, { dvr = false } = {}) {
   const first = groups[0] || null;
   return {
     type: 'row', gap: 14,
@@ -139,7 +144,7 @@ export function liveView(t, groups) {
           },
         ],
       },
-      guideColumn(t),
+      guideColumn(t, dvr),
     ].filter(Boolean),
   };
 }
@@ -398,6 +403,79 @@ export function liveOverlay(t) {
               { type: 'text', text: '{{player.hints}}', style: 'faint', size: 13 },
             ],
           },
+        ],
+      },
+    ],
+  };
+}
+
+/** A short answer with an OK button – after booking or removing a recording. `backs`: how many views OK closes. */
+export function noticeView(t, { title, lines = [], backs = 1 }) {
+  return {
+    type: 'column', padding: [60, 80, 60, 80], children: [
+      { type: 'text', text: title, style: 'title', maxLines: 2 },
+      { type: 'spacer', height: 14 },
+      ...lines.filter(Boolean).map((text) => ({ type: 'text', text, style: 'dim', size: 16, maxLines: 3 })),
+      { type: 'spacer', height: 28 },
+      { type: 'button', text: t('OK'), autofocus: true, onClick: Array.from({ length: backs }, () => ({ back: true })) },
+    ],
+  };
+}
+
+/** Recordings: ready ones play (from where you were), the others show what is going on. Hold OK – remove. */
+export function recordingsView(t, items) {
+  return {
+    type: 'column',
+    children: [
+      { type: 'text', text: t('Recordings'), style: 'title', padding: [0, 0, 10, 4] },
+      {
+        type: 'list', id: 'recordings', weight: 1, items, focus: 'row', itemHeight: 76,
+        background: 'panel', radius: 12, padding: 8, autofocus: true,
+        empty: t('Nothing recorded yet. Hold OK on a programme in the guide to record it.'),
+        onClick: { if: '{{item.ready}}', then: { play: '{{item}}', position: '{{item.resume}}' }, else: { open: 'recording', params: { id: '{{item.recId}}' } } },
+        onLongClick: { open: 'recording', params: { id: '{{item.recId}}' } },
+        item: {
+          type: 'row', align: 'center', children: [
+            {
+              type: 'column', weight: 1, children: [
+                {
+                  type: 'row', align: 'center', children: [
+                    { type: 'badge', text: '● REC', color: 'live', when: '{{item.live}}', padding: [0, 0, 8, 0] },
+                    { type: 'text', text: '{{item.title}}', style: 'body', size: 17, maxLines: 1 },
+                  ],
+                },
+                { type: 'text', text: '{{item.rowSub}}', style: 'soft', size: 13, maxLines: 1 },
+                { type: 'progress', value: '{{item.progress}}', when: '{{item.progress}}', width: 360, padding: [0, 6, 0, 0] },
+              ],
+            },
+            { type: 'text', text: '{{item.state}}', style: 'dim', size: 14, padding: [0, 0, 8, 0], when: '{{item.state}}' },
+            { type: 'text', text: '✓', color: 'accent', bold: true, size: 20, padding: [14, 0, 0, 0], when: '{{item.seen}}' },
+          ],
+        },
+      },
+      { type: 'spacer', height: 8 },
+      { type: 'text', text: t('OK  –  play   ·   Hold OK  –  remove'), style: 'faint', size: 13 },
+    ],
+  };
+}
+
+/** One recording: what it is, and Play / Remove (Cancel for one not started). */
+export function recordingView(t, item) {
+  return {
+    type: 'column', padding: [60, 80, 60, 80], view: { item },
+    children: [
+      { type: 'text', text: '{{view.item.title}}', style: 'title', maxLines: 2 },
+      { type: 'spacer', height: 8 },
+      { type: 'text', text: '{{view.item.rowSub}}', style: 'dim', size: 16 },
+      { type: 'text', text: '{{view.item.stateLong}}', color: 'gold', size: 16, when: '{{view.item.stateLong}}' },
+      { type: 'spacer', height: 12 },
+      { type: 'text', text: '{{view.item.description}}', style: 'dim', size: 15, maxLines: 5, when: '{{view.item.description}}' },
+      { type: 'spacer', height: 28 },
+      {
+        type: 'row', gap: 12, children: [
+          { type: 'button', text: t('▶ Play'), autofocus: true, onClick: { play: '{{view.item}}', position: '{{view.item.resume}}' }, when: '{{view.item.ready}}' },
+          { type: 'button', text: '{{view.item.removeLabel}}', onClick: { open: 'recording-remove', params: { id: '{{view.item.recId}}' } } },
+          { type: 'button', text: t('Back'), onClick: { back: true } },
         ],
       },
     ],

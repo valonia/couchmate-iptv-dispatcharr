@@ -7,9 +7,10 @@
 // - The next episode starts automatically, and favourite series report new episodes.
 // - A merged programme guide for Dispatcharr: the provider's guide first, fallback sources fill the gaps.
 // - Channels Dispatcharr has no guide for are found by name in the provider's guide (nameguide.mjs).
+// - Recordings through Dispatcharr's DVR (dvr.mjs): hold OK on a programme in the guide; a Recordings menu.
 //
 // Item ids: "live:<stream id>", "movie:<stream id>:<ext>", "series:<series id>",
-//           "episode:<episode id>:<ext>:<series id>".
+//           "episode:<episode id>:<ext>:<series id>", "rec:<recording id>".
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,12 +18,14 @@ import zlib from 'node:zlib';
 import { SharedVod } from './sharedvod.mjs';
 import { buildMergedEpg } from './epgmerge.mjs';
 import { loadNameGuide, nameGuideFrom, guideKey } from './nameguide.mjs';
-import { liveView, postersView, seriesView, filmView, liveOverlay } from './views.mjs';
+import { liveView, postersView, seriesView, filmView, liveOverlay, noticeView, recordingsView, recordingView } from './views.mjs';
+import { createDvr } from './dvr.mjs';
 
 const ICONS = {
   live: 'M21 6h-7.59l3.29-3.29L16 2l-4 4-4-4-.71.71L10.59 6H3c-1.1 0-2 .89-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.11-.9-2-2-2zm0 14H3V8h18v12zM9 10v8l7-4z',
   movies: 'M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z',
   series: 'M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z',
+  recordings: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm0-13a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
 };
 const KINDS = {
   live: { cats: 'get_live_categories', items: 'get_live_streams' },
@@ -239,8 +242,17 @@ export default function setup(api) {
     return out;
   }
 
-  /** The full schedule for one channel (whatever Dispatcharr has, usually a couple of days). */
+  /** The full schedule for one channel, with the booked programmes marked (recording: true). */
   async function guideFor(id) {
+    const list = await scheduleFor(id);
+    const sid = liveId(id);
+    if (!dvr.enabled || !sid || !list.length) return list;
+    const recs = await dvr.list().catch(() => []);
+    return list.map((p) => (dvr.findFor(recs, sid, p) ? { ...p, recording: true } : p));
+  }
+
+  /** The full schedule for one channel (whatever Dispatcharr has, usually a couple of days). */
+  async function scheduleFor(id) {
     const sid = liveId(id);
     if (!sid) return [];
     const nowSec = Date.now() / 1000;
@@ -619,6 +631,92 @@ ${rows ? `<section class="card wide"><h3>Channels with the most filled in</h3><d
   // Episodes: "next episode" shows 10 s before the end; the apps buffer it meanwhile and it follows straight on.
   const EPISODE_PLAYER = { ...VOD_PLAYER, upNextBefore: 10 };
 
+  // ---------------------------------------------------------------- recordings (Dispatcharr's DVR)
+
+  const dvr = createDvr({ base: cfg.url, key: str(s.dvrApiKey).trim() });
+  const pad = (v, d) => Math.max(0, Math.min(60, Number.isFinite(Number(v)) && str(v) !== '' ? Number(v) : d));
+  // Times in the guide's time zone, written the same in every language: "29/11 10:10".
+  const timeParts = (sec) => {
+    try {
+      return Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: str(s.guideTimeZone) || 'Europe/Stockholm', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        .formatToParts(new Date(sec * 1000)).map((x) => [x.type, x.value]));
+    } catch {
+      const d = new Date(sec * 1000);
+      return { day: d.getUTCDate(), month: d.getUTCMonth() + 1, hour: pad2(d.getUTCHours()), minute: pad2(d.getUTCMinutes()) };
+    }
+  };
+  const hhmm = (sec) => { const p = timeParts(sec); return `${p.hour}:${p.minute}`; };
+  const dayTime = (sec) => { const p = timeParts(sec); return `${p.day}/${p.month} ${p.hour}:${p.minute}`; };
+
+  /** A recording as an item for the apps. */
+  async function recordingItems() {
+    const recs = await dvr.list({ fresh: true });
+    const names = await channelNames();
+    const items = recs.map((r) => {
+      const channel = names.get(`live:${r.channel}`) || api.t('Channel {n}', { n: r.channel });
+      const when = `${dayTime(r.programStart)}–${hhmm(r.programEnd)}`;
+      const it = {
+        id: `rec:${r.id}`, recId: r.id, kind: 'movie',
+        title: r.title || channel, subtitle: `${channel} · ${when}`, rowSub: `${channel} · ${when}`,
+        description: r.description, ready: r.status === 'completed', live: r.status === 'recording',
+      };
+      if (r.status === 'scheduled') { it.state = api.t('Booked'); it.stateLong = api.t('Booked – it records by itself, also when nobody is watching.'); it.removeLabel = api.t('Cancel the recording'); }
+      else if (r.status === 'recording') { it.state = api.t('Recording now'); it.stateLong = api.t('Recording now – it can be played when it is done.'); it.removeLabel = api.t('Stop and remove'); }
+      else if (r.status === 'failed') { it.state = api.t('Failed'); it.stateLong = api.t('The recording failed or its file is gone.'); it.removeLabel = api.t('Remove'); }
+      else it.removeLabel = api.t('Remove');
+      return it;
+    });
+    // How far the room got, like films: seen, or where to carry on.
+    const ready = items.filter((i) => i.ready);
+    const w = ready.length && typeof api.watched === 'function' ? api.watched(ready.map((i) => i.id)) : {};
+    for (const it of ready) {
+      const x = w[it.id];
+      if (!x) continue;
+      if (x.finished || (x.duration && x.duration - x.position < 120)) it.seen = true;
+      else if (x.position >= 30) {
+        it.resume = Math.round(x.position);
+        if (x.duration) it.progress = Math.min(1, x.position / x.duration).toFixed(3);
+        it.state = api.t('Continue from {time}', { time: clock(x.position) });
+      }
+    }
+    return items;
+  }
+
+  /** Hold OK on a programme: book it, or cancel the booking. Answers with a short notice. */
+  async function recordToggle(params) {
+    const sid = liveId(str(params.channel));
+    const start = Number(params.start), end = Number(params.end);
+    if (!sid || !(end > start)) return noticeView(api.t, { title: api.t('Nothing to record here.') });
+    const p = (await scheduleFor(`live:${sid}`)).find((x) => x.start === start) || { start, end, title: api.t('Recording'), description: null };
+    const channel = (await channelNames()).get(`live:${sid}`) || '';
+    const when = `${dayTime(p.start)}–${hhmm(p.end)}`;
+    try {
+      const recs = await dvr.list({ fresh: true });
+      const hit = dvr.findFor(recs, sid, p);
+      if (hit?.status === 'scheduled') {
+        await dvr.remove(hit.id);
+        return noticeView(api.t, { title: api.t('Recording cancelled'), lines: [p.title, `${channel} · ${when}`] });
+      }
+      if (hit?.status === 'recording') return noticeView(api.t, { title: api.t('Already recording'), lines: [p.title, api.t('It is under Recordings – remove it there to stop it.')] });
+      if (hit?.status === 'completed') return noticeView(api.t, { title: api.t('Already recorded'), lines: [p.title, api.t('It is under Recordings.')] });
+      await dvr.book(sid, p, { before: pad(s.recordBefore, 2), after: pad(s.recordAfter, 5) });
+      api.menuChanged();
+      return noticeView(api.t, {
+        title: p.start <= Date.now() / 1000 ? api.t('● Recording now') : api.t('● Recording booked'),
+        lines: [p.title, `${channel} · ${when}`, api.t('It records by itself, also when nobody is watching. Find it under Recordings.')],
+      });
+    } catch (e) {
+      api.log(`recording: ${e.message}`);
+      return noticeView(api.t, { title: api.t('Could not book the recording'), lines: [e.message] });
+    }
+  }
+
+  api.route('GET', '/rec/*', async (req, res, { path: rest }) => {
+    const id = /^(\d{1,10})$/.exec(rest || '')?.[1];
+    if (!id || !dvr.enabled) { res.writeHead(404); return res.end(); }
+    return dvr.stream(req, res, id);
+  });
+
   api.source({
     name: 'IPTV',
     icon: ICONS.live,
@@ -631,7 +729,9 @@ ${rows ? `<section class="card wide"><h3>Channels with the most filled in</h3><d
         { id: 'series', title: api.t('Series'), icon: ICONS.series },
       ];
       const counts = await Promise.all(entries.map((e) => catalog(e.id).then((l) => l.length).catch(() => 0)));
-      return entries.filter((_, i) => counts[i] > 0);
+      const out = entries.filter((_, i) => counts[i] > 0);
+      if (dvr.enabled) out.push({ id: 'recordings', title: api.t('Recordings'), icon: ICONS.recordings });
+      return out;
     },
     player: VOD_PLAYER,
 
@@ -639,7 +739,24 @@ ${rows ? `<section class="card wide"><h3>Channels with the most filled in</h3><d
     async view(id, params) {
       const message = (text) => ({ type: 'column', padding: 20, children: [{ type: 'text', text, style: 'dim' }] });
       if (!configured) return message(api.t('IPTV is not set up yet. Fill in the Dispatcharr settings in the admin panel.'));
-      if (id === 'live') return liveView(api.t, await categories('live'));
+      if (id === 'live') return liveView(api.t, await categories('live'), { dvr: dvr.enabled });
+      if (id === 'record') return recordToggle(params || {});
+      if (id === 'recordings') {
+        try { return recordingsView(api.t, await recordingItems()); } catch (e) { return message(e.message); }
+      }
+      if (id === 'recording' || id === 'recording-remove') {
+        const items = await recordingItems().catch(() => []);
+        const item = items.find((i) => i.recId === str(params?.id));
+        if (!item) return noticeView(api.t, { title: api.t('That recording is gone.') });
+        if (id === 'recording') return recordingView(api.t, item);
+        try {
+          await dvr.remove(item.recId);
+          api.menuChanged();
+          return noticeView(api.t, { title: item.ready ? api.t('Recording removed') : api.t('Recording cancelled'), lines: [item.title, item.rowSub], backs: 2 });
+        } catch (e) {
+          return noticeView(api.t, { title: api.t('Could not remove it'), lines: [e.message] });
+        }
+      }
       if (id === 'movies' || id === 'series') return postersView(api.t, id, await categories(id));
       if (id === 'show') {
         const m = /^series:([A-Za-z0-9_-]{1,64})$/.exec(str(params.id));
@@ -757,6 +874,12 @@ ${rows ? `<section class="card wide"><h3>Channels with the most filled in</h3><d
       if ((m = /^live:([A-Za-z0-9_-]{1,64})$/.exec(id))) {
         const hit = (await catalog('live').catch(() => [])).find((e) => e.item.id === id)?.item;
         return { url: streamUrl('live', m[1], cfg.liveExt), type: cfg.liveExt === 'm3u8' ? 'hls' : 'file', live: true, kind: 'channel', title: hit?.title, image: hit?.image, player: LIVE_PLAYER };
+      }
+      if ((m = /^rec:(\d{1,10})$/.exec(id))) {
+        const item = (await recordingItems()).find((i) => i.recId === m[1]);
+        if (!item) throw new Error('That recording is gone');
+        if (!item.ready) throw new Error(item.live ? 'Still recording – it can be played when it is done' : 'This recording cannot be played');
+        return { url: `/plugins/${api.id}/rec/${m[1]}`, type: 'file', live: false, kind: 'movie', title: item.title, subtitle: item.subtitle, player: VOD_PLAYER };
       }
       if ((m = /^movie:([A-Za-z0-9_-]{1,64}):([A-Za-z0-9]{1,8})$/.exec(id))) {
         const hit = (await catalog('movies').catch(() => [])).find((e) => e.item.id === id)?.item;

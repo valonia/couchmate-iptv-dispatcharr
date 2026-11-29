@@ -1,7 +1,7 @@
 {
   "id": "iptv",
   "name": "IPTV",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "Live TV with a programme guide, movies and series from Dispatcharr (Xtream). Search, reminders, the next episode and a merged programme guide.",
   "main": "index.mjs",
   "repository": "valonia/couchmate-iptv-dispatcharr",
@@ -28,6 +28,9 @@
     { "key": "epgFallbackUrl", "label": "Merged guide: extra fallback sources", "type": "text", "default": "", "help": "More XMLTV links, separated by commas." },
     { "key": "epgFallbackMap", "label": "Merged guide: manual channel mappings", "type": "text", "default": "", "help": "primaryid=fallbackid, separated by commas." },
     { "key": "epgMergeHours", "label": "Merged guide: rebuild every (hours)", "type": "number", "default": 3 },
+    { "key": "dvrApiKey", "label": "Recordings: Dispatcharr API key", "type": "secret", "help": "Lets you record programmes (hold OK on one in the guide) and gives the apps a Recordings menu. Dispatcharr records them. Create the key in Dispatcharr under your user settings (API key)." },
+    { "key": "recordBefore", "label": "Recordings: start this many minutes early", "type": "number", "default": 2 },
+    { "key": "recordAfter", "label": "Recordings: end this many minutes late", "type": "number", "default": 5 },
     { "key": "nameGuide", "label": "Find the guide by channel name when Dispatcharr has none", "type": "bool", "default": true, "help": "Dispatcharr's channel sync clears every guide mapping the provider sends no guide id for. Channels without a guide are then looked up by name in the provider's guide (\"SWE| KANAL 5\" = \"SWE| KANAL 5 HD\")." },
     { "key": "guideUrl", "label": "The provider's guide (XMLTV link) for finding channels by name", "type": "secret", "help": "The same link as the EPG source in Dispatcharr. Empty = the merged guide's primary guide." },
     { "key": "guessGuide", "label": "Guide from channel names when there is none", "type": "bool", "default": true, "help": "Only for channels with no programme information at all – a real guide always wins. Event channels such as \"PPV [18:50 Team A - Team B]\" show that event at that time, 24/7 channels show their show." },

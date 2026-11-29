@@ -8,6 +8,10 @@ Live TV with a programme guide, movies and series from Dispatcharr (Xtream). Sea
   such as "PPV [18:50 Team A - Team B]" get their event from the name.
 - **Merged guide:** the provider's guide with its gaps filled from epgshare01, plus the channels only epgshare has.
   Matches names with a provider prefix ("SWE| V MOTOR" = "V Sport Motor HD").
+- **Recordings** (with a Dispatcharr API key): hold OK on a programme in the guide to record it, again to cancel.
+  Dispatcharr records it by itself – nobody has to be watching – and booked programmes show "REC" in the guide.
+  The **Recordings** menu lists what is booked, recording and ready: OK plays (from where you were), hold OK to
+  remove it (the file is deleted). Recordings start 2 minutes early and end 5 minutes late.
 - **Movies** open an info page with **Play**, **Continue from …** and **Start over**.
 - **Series** show their seasons and episodes. Watched episodes are ticked off, and the one you are in the middle of
   can be continued or started over. "Next episode" shows 10 s before the end, and the next one follows straight on.
@@ -45,6 +49,9 @@ To release a new version: raise `version` in `plugin.json`, commit, and publish 
 - **Merged guide: extra fallback sources** – More XMLTV links, separated by commas.
 - **Merged guide: manual channel mappings** – primaryid=fallbackid, separated by commas.
 - **Merged guide: rebuild every (hours)**
+- **Recordings: Dispatcharr API key** – create it in Dispatcharr under your user settings (API key). Empty = no
+  recordings.
+- **Recordings: start this many minutes early** / **end this many minutes late** – 2 and 5 by default.
 - **Find the guide by channel name when Dispatcharr has none** – on by default.
 - **The provider's guide (XMLTV link) for finding channels by name** – the same link as the EPG source in
   Dispatcharr. Empty = the merged guide's primary guide. Uses the merged guide when there is one.
