@@ -309,9 +309,12 @@ export function filmView(t, item, p) {
         type: 'column', padding: [14, 4, 0, 0], children: [
           {
             type: 'row', align: 'center', children: [
-              p.by && { type: 'text', text: t('{name} started it', { name: p.by }) + '  ·  ', style: 'soft', size: 14 },
+              // Translated texts are objects – placed side by side, never glued to a string ("[object Object]").
+              p.by && { type: 'text', text: t('{name} started it', { name: p.by }), style: 'soft', size: 14 },
+              p.by && p.at && { type: 'text', text: '  ·  ', style: 'soft', size: 14 },
               p.at && { type: 'time', value: p.at, format: 'datetime', style: 'soft', size: 14 },
-              p.left && { type: 'text', text: '      ' + p.left, style: 'soft', size: 14 },
+              p.left && { type: 'spacer', width: 24 },
+              p.left && { type: 'text', text: p.left, style: 'soft', size: 14 },
             ].filter(Boolean),
           },
           p.progress && { type: 'progress', value: p.progress, width: 420, padding: [0, 8, 0, 0] },
